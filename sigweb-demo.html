@@ -139,9 +139,11 @@
         </div>
     </div>
 
+    <!-- SigWeb Required Library -->
+    <script type="text/javascript" src="http://www.sigplusweb.com/SigWebTablet.js"></script>
+    
     <script>
-        // SigWeb Configuration
-        const SIGWEB_URL = 'http://127.0.0.1:8000'; // Default SigWeb port
+        // SigWeb Configuration using SigWebTablet.js
         const canvas = document.getElementById('signatureCanvas');
         const ctx = canvas.getContext('2d');
         const captureBtn = document.getElementById('captureBtn');
@@ -152,173 +154,130 @@
         const signatureData = document.getElementById('signature-data');
 
         let isConnected = false;
-        let sigWebVersion = null;
+        let tmr;
 
         // Check if SigWeb is running
-        async function checkSigWebConnection() {
-            try {
-                const response = await fetch(`${SIGWEB_URL}/Version`, {
-                    method: 'GET',
-                    mode: 'cors'
-                });
-                
-                if (response.ok) {
-                    const version = await response.text();
-                    sigWebVersion = version;
-                    isConnected = true;
-                    connectionStatus.className = 'success';
-                    connectionStatus.innerHTML = `<strong>✓ Connected to SigWeb:</strong> Version ${version}`;
-                    status.textContent = '✓ Ready to capture signatures';
-                    status.style.color = '#28a745';
-                    captureBtn.disabled = false;
-                    return true;
-                }
-            } catch (error) {
+        function checkSigWebConnection() {
+            if (typeof SigWebSetDisplayTarget === 'undefined') {
+                connectionStatus.className = 'warning';
+                connectionStatus.innerHTML = '<strong>✗ SigWebTablet.js not loaded:</strong> Check internet connection';
+                status.textContent = '✗ SigWeb library not available';
+                status.style.color = '#dc3545';
+                captureBtn.disabled = true;
+                return;
+            }
+
+            SigWebSetDisplayTarget(1);
+            SigWebSetImageXSize(500);
+            SigWebSetImageYSize(200);
+            SigWebSetImagePenWidth(5);
+            
+            SigWebRefreshVersion();
+        }
+
+        // Called by SigWeb when version is ready
+        function SigWebVersionCallback(message, str) {
+            if (message === 0) {
+                isConnected = true;
+                connectionStatus.className = 'success';
+                connectionStatus.innerHTML = `<strong>✓ Connected to SigWeb:</strong> Version ${str}`;
+                status.textContent = '✓ Ready to capture signatures';
+                status.style.color = '#28a745';
+                captureBtn.disabled = false;
+            } else {
                 isConnected = false;
                 connectionStatus.className = 'warning';
-                connectionStatus.innerHTML = `<strong>✗ Cannot connect to SigWeb:</strong> Make sure SigWeb.exe is running on ${SIGWEB_URL}`;
+                connectionStatus.innerHTML = '<strong>✗ Cannot connect to SigWeb:</strong> Make sure SigWeb.exe is running';
                 status.textContent = '✗ SigWeb not detected';
                 status.style.color = '#dc3545';
                 captureBtn.disabled = true;
                 
-                console.error('SigWeb connection error:', error);
-                return false;
-            }
-        }
-
-        // Initialize signature pad
-        async function initSigPad() {
-            if (!isConnected) return;
-            
-            try {
-                // Clear the pad
-                await fetch(`${SIGWEB_URL}/ClearTablet`, { method: 'GET' });
-                
-                // Set image format
-                await fetch(`${SIGWEB_URL}/SetImageXSize/500`, { method: 'GET' });
-                await fetch(`${SIGWEB_URL}/SetImageYSize/200`, { method: 'GET' });
-                await fetch(`${SIGWEB_URL}/SetImagePenWidth/5`, { method: 'GET' });
-                
-                status.textContent = '✓ Signature pad initialized';
-                status.style.color = '#28a745';
-            } catch (error) {
-                status.textContent = '✗ Error initializing pad: ' + error.message;
-                status.style.color = '#dc3545';
+                // Retry connection
+                setTimeout(checkSigWebConnection, 3000);
             }
         }
 
         // Capture signature
-        captureBtn.onclick = async function() {
+        captureBtn.onclick = function() {
             if (!isConnected) {
                 alert('SigWeb is not connected. Please start SigWeb.exe first.');
                 return;
             }
             
             captureBtn.disabled = true;
-            status.textContent = 'Waiting for signature... Sign on the device now.';
+            status.textContent = 'Please sign on the device...';
             status.style.color = '#007bff';
             
-            try {
-                // Clear previous signature
-                await fetch(`${SIGWEB_URL}/ClearTablet`, { method: 'GET' });
-                
-                // Reset signature
-                await fetch(`${SIGWEB_URL}/Reset`, { method: 'GET' });
-                
-                // Start signature capture
-                await fetch(`${SIGWEB_URL}/SetTabletState/1`, { method: 'GET' });
-                
-                // Wait for user to sign (polling for completion)
-                let attempts = 0;
-                const maxAttempts = 30; // 30 seconds timeout
-                
-                const checkInterval = setInterval(async () => {
-                    attempts++;
-                    
-                    try {
-                        // Check if signature has points
-                        const numPointsResp = await fetch(`${SIGWEB_URL}/NumberOfTabletPoints`);
-                        const numPoints = parseInt(await numPointsResp.text());
-                        
-                        if (numPoints > 0) {
-                            clearInterval(checkInterval);
-                            await captureComplete();
-                        } else if (attempts >= maxAttempts) {
-                            clearInterval(checkInterval);
-                            status.textContent = '✗ Timeout - no signature detected';
-                            status.style.color = '#ffc107';
-                            captureBtn.disabled = false;
-                        }
-                    } catch (error) {
-                        clearInterval(checkInterval);
-                        status.textContent = '✗ Error checking signature: ' + error.message;
-                        status.style.color = '#dc3545';
-                        captureBtn.disabled = false;
-                    }
-                }, 1000);
-                
-            } catch (error) {
-                status.textContent = '✗ Error capturing signature: ' + error.message;
-                status.style.color = '#dc3545';
-                captureBtn.disabled = false;
-            }
+            // Clear and reset
+            SigWebClearTablet();
+            SigWebSetDisplayTarget(1);
+            
+            // Start signature capture
+            tmr = SigWebSetTabletState(1, tmr, 50);
         };
 
-        // Complete signature capture
-        async function captureComplete() {
-            try {
-                // Turn off tablet
-                await fetch(`${SIGWEB_URL}/SetTabletState/0`, { method: 'GET' });
-                
-                // Get signature image as base64
-                const imageResp = await fetch(`${SIGWEB_URL}/GetSigImageB64`);
-                const imageB64 = await imageResp.text();
-                
-                if (imageB64 && imageB64.length > 100) {
-                    // Display on canvas
-                    const img = new Image();
-                    img.onload = function() {
-                        ctx.clearRect(0, 0, canvas.width, canvas.height);
-                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                        
-                        // Show signature data
-                        const fullData = 'data:image/png;base64,' + imageB64;
-                        output.style.display = 'block';
-                        signatureData.textContent = fullData.substring(0, 300) + '...';
-                        
-                        status.textContent = '✓ Signature captured successfully!';
-                        status.style.color = '#28a745';
-                    };
-                    img.onerror = function() {
-                        status.textContent = '✗ Error loading signature image';
-                        status.style.color = '#dc3545';
-                    };
-                    img.src = 'data:image/png;base64,' + imageB64;
-                } else {
-                    status.textContent = '✗ No signature data received';
-                    status.style.color = '#ffc107';
+        // Called by SigWeb when tablet state changes
+        function SigWebSetTabletStateCallback(str) {
+            // Get number of points
+            SigWebGetNumberOfTabletPoints();
+        }
+
+        // Called by SigWeb with point count
+        function SigWebGetNumberOfTabletPointsCallback(str) {
+            var numPoints = parseInt(str);
+            
+            if (numPoints > 0) {
+                // Stop monitoring
+                if (tmr) {
+                    clearInterval(tmr);
+                    tmr = null;
                 }
                 
-            } catch (error) {
-                status.textContent = '✗ Error getting signature: ' + error.message;
-                status.style.color = '#dc3545';
+                // Turn off tablet
+                SigWebSetTabletState(0, tmr, 50);
+                
+                // Get signature image
+                SigWebGetSigImageB64(SigImageCallback);
             }
-            
+        }
+
+        // Called by SigWeb with signature image
+        function SigImageCallback(str) {
             captureBtn.disabled = false;
+            
+            if (str && str.length > 100) {
+                // Display on canvas
+                var img = new Image();
+                img.onload = function() {
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    
+                    // Show signature data
+                    var fullData = 'data:image/png;base64,' + str;
+                    output.style.display = 'block';
+                    signatureData.textContent = fullData.substring(0, 300) + '...';
+                    
+                    status.textContent = '✓ Signature captured successfully!';
+                    status.style.color = '#28a745';
+                };
+                img.onerror = function() {
+                    status.textContent = '✗ Error loading signature image';
+                    status.style.color = '#dc3545';
+                };
+                img.src = 'data:image/png;base64,' + str;
+            } else {
+                status.textContent = '✗ No signature data received';
+                status.style.color = '#ffc107';
+            }
         }
 
         // Clear signature
-        clearBtn.onclick = async function() {
+        clearBtn.onclick = function() {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             output.style.display = 'none';
             
             if (isConnected) {
-                try {
-                    await fetch(`${SIGWEB_URL}/ClearTablet`, { method: 'GET' });
-                    await fetch(`${SIGWEB_URL}/Reset`, { method: 'GET' });
-                } catch (error) {
-                    console.error('Error clearing tablet:', error);
-                }
+                SigWebClearTablet();
             }
             
             status.textContent = 'Signature cleared';
@@ -326,25 +285,12 @@
         };
 
         // Initialize on page load
-        window.onload = async function() {
-            status.textContent = 'Checking SigWeb connection...';
+        window.onload = function() {
+            status.textContent = 'Loading SigWeb...';
             status.style.color = '#666';
             
-            const connected = await checkSigWebConnection();
-            
-            if (connected) {
-                await initSigPad();
-            } else {
-                // Retry connection every 3 seconds
-                setInterval(async () => {
-                    if (!isConnected) {
-                        await checkSigWebConnection();
-                        if (isConnected) {
-                            await initSigPad();
-                        }
-                    }
-                }, 3000);
-            }
+            // Wait for SigWebTablet.js to load, then check connection
+            setTimeout(checkSigWebConnection, 500);
         };
     </script>
 </body>
