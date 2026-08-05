@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SigWeb - Topaz Signature Pad Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+        }
+        .demo-container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .info {
+            background: #e7f3ff;
+            padding: 15px;
+            border-left: 4px solid #0073e6;
+            margin-bottom: 20px;
+            border-radius: 4px;
+        }
+        .warning {
+            background: #fff3cd;
+            padding: 15px;
+            border-left: 4px solid #ffc107;
+            margin-bottom: 20px;
+            border-radius: 4px;
+        }
+        .success {
+            background: #d4edda;
+            padding: 15px;
+            border-left: 4px solid #28a745;
+            margin-bottom: 20px;
+            border-radius: 4px;
+        }
+        #signature-pad {
+            border: 2px solid #ccc;
+            border-radius: 8px;
+            padding: 20px;
+            background-color: #f9f9f9;
+            text-align: center;
+        }
+        canvas {
+            border: 1px solid #000;
+            background-color: #fff;
+            display: block;
+            margin: 0 auto 15px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .button-container {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        .btn-primary {
+            background-color: #0073e6;
+            color: #fff;
+        }
+        .btn-primary:hover {
+            background-color: #005bb5;
+        }
+        .btn-secondary {
+            background-color: #6c757d;
+            color: #fff;
+        }
+        .btn-secondary:hover {
+            background-color: #545b62;
+        }
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .status {
+            margin-top: 15px;
+            font-size: 14px;
+            min-height: 20px;
+            padding: 10px;
+            border-radius: 4px;
+            background: #f8f9fa;
+        }
+    </style>
+</head>
+<body>
+    <h1>🖊️ SigWeb - Topaz Signature Pad Demo</h1>
+    
+    <div class="demo-container">
+        <div class="warning">
+            <strong>⚠️ Before Testing - Windows Computer Required:</strong>
+            <ol style="margin: 10px 0 0 0; padding-left: 20px;">
+                <li>Download SigWeb from: <a href="https://www.topazsystems.com/sdks/sigweb.html" target="_blank">topazsystems.com/sdks/sigweb.html</a></li>
+                <li>Extract and run <code>SigWeb.exe</code></li>
+                <li>Keep SigWeb window open (should say "Running on port...")</li>
+                <li>Connect Topaz device via USB</li>
+                <li>Open this HTML file in browser</li>
+            </ol>
+        </div>
+        
+        <div id="connection-status" class="info">
+            <strong>Connection Status:</strong> Checking...
+        </div>
+        
+        <div id="signature-pad">
+            <div style="margin-bottom: 10px; font-weight: bold; font-size: 16px;">
+                Please Sign Below
+            </div>
+            
+            <canvas id="signatureCanvas" width="500" height="200"></canvas>
+            
+            <div class="button-container">
+                <button id="captureBtn" class="btn-primary" disabled>Capture Signature</button>
+                <button id="clearBtn" class="btn-secondary">Clear</button>
+            </div>
+            
+            <div id="status" class="status">Initializing...</div>
+        </div>
+        
+        <div id="output" style="margin-top: 20px; padding: 10px; background: #f9f9f9; border-radius: 4px; display: none;">
+            <strong>Signature Data (Base64):</strong>
+            <div id="signature-data" style="word-break: break-all; font-size: 11px; color: #666; max-height: 80px; overflow-y: auto; margin-top: 5px;"></div>
+        </div>
+    </div>
+
+    <script>
+        // SigWeb Configuration
+        const SIGWEB_URL = 'http://127.0.0.1:8000'; // Default SigWeb port
+        const canvas = document.getElementById('signatureCanvas');
+        const ctx = canvas.getContext('2d');
+        const captureBtn = document.getElementById('captureBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const status = document.getElementById('status');
+        const connectionStatus = document.getElementById('connection-status');
+        const output = document.getElementById('output');
+        const signatureData = document.getElementById('signature-data');
+
+        let isConnected = false;
+        let sigWebVersion = null;
+
+        // Check if SigWeb is running
+        async function checkSigWebConnection() {
+            try {
+                const response = await fetch(`${SIGWEB_URL}/Version`, {
+                    method: 'GET',
+                    mode: 'cors'
+                });
+                
+                if (response.ok) {
+                    const version = await response.text();
+                    sigWebVersion = version;
+                    isConnected = true;
+                    connectionStatus.className = 'success';
+                    connectionStatus.innerHTML = `<strong>✓ Connected to SigWeb:</strong> Version ${version}`;
+                    status.textContent = '✓ Ready to capture signatures';
+                    status.style.color = '#28a745';
+                    captureBtn.disabled = false;
+                    return true;
+                }
+            } catch (error) {
+                isConnected = false;
+                connectionStatus.className = 'warning';
+                connectionStatus.innerHTML = `<strong>✗ Cannot connect to SigWeb:</strong> Make sure SigWeb.exe is running on ${SIGWEB_URL}`;
+                status.textContent = '✗ SigWeb not detected';
+                status.style.color = '#dc3545';
+                captureBtn.disabled = true;
+                
+                console.error('SigWeb connection error:', error);
+                return false;
+            }
+        }
+
+        // Initialize signature pad
+        async function initSigPad() {
+            if (!isConnected) return;
+            
+            try {
+                // Clear the pad
+                await fetch(`${SIGWEB_URL}/ClearTablet`, { method: 'GET' });
+                
+                // Set image format
+                await fetch(`${SIGWEB_URL}/SetImageXSize/500`, { method: 'GET' });
+                await fetch(`${SIGWEB_URL}/SetImageYSize/200`, { method: 'GET' });
+                await fetch(`${SIGWEB_URL}/SetImagePenWidth/5`, { method: 'GET' });
+                
+                status.textContent = '✓ Signature pad initialized';
+                status.style.color = '#28a745';
+            } catch (error) {
+                status.textContent = '✗ Error initializing pad: ' + error.message;
+                status.style.color = '#dc3545';
+            }
+        }
+
+        // Capture signature
+        captureBtn.onclick = async function() {
+            if (!isConnected) {
+                alert('SigWeb is not connected. Please start SigWeb.exe first.');
+                return;
+            }
+            
+            captureBtn.disabled = true;
+            status.textContent = 'Waiting for signature... Sign on the device now.';
+            status.style.color = '#007bff';
+            
+            try {
+                // Clear previous signature
+                await fetch(`${SIGWEB_URL}/ClearTablet`, { method: 'GET' });
+                
+                // Reset signature
+                await fetch(`${SIGWEB_URL}/Reset`, { method: 'GET' });
+                
+                // Start signature capture
+                await fetch(`${SIGWEB_URL}/SetTabletState/1`, { method: 'GET' });
+                
+                // Wait for user to sign (polling for completion)
+                let attempts = 0;
+                const maxAttempts = 30; // 30 seconds timeout
+                
+                const checkInterval = setInterval(async () => {
+                    attempts++;
+                    
+                    try {
+                        // Check if signature has points
+                        const numPointsResp = await fetch(`${SIGWEB_URL}/NumberOfTabletPoints`);
+                        const numPoints = parseInt(await numPointsResp.text());
+                        
+                        if (numPoints > 0) {
+                            clearInterval(checkInterval);
+                            await captureComplete();
+                        } else if (attempts >= maxAttempts) {
+                            clearInterval(checkInterval);
+                            status.textContent = '✗ Timeout - no signature detected';
+                            status.style.color = '#ffc107';
+                            captureBtn.disabled = false;
+                        }
+                    } catch (error) {
+                        clearInterval(checkInterval);
+                        status.textContent = '✗ Error checking signature: ' + error.message;
+                        status.style.color = '#dc3545';
+                        captureBtn.disabled = false;
+                    }
+                }, 1000);
+                
+            } catch (error) {
+                status.textContent = '✗ Error capturing signature: ' + error.message;
+                status.style.color = '#dc3545';
+                captureBtn.disabled = false;
+            }
+        };
+
+        // Complete signature capture
+        async function captureComplete() {
+            try {
+                // Turn off tablet
+                await fetch(`${SIGWEB_URL}/SetTabletState/0`, { method: 'GET' });
+                
+                // Get signature image as base64
+                const imageResp = await fetch(`${SIGWEB_URL}/GetSigImageB64`);
+                const imageB64 = await imageResp.text();
+                
+                if (imageB64 && imageB64.length > 100) {
+                    // Display on canvas
+                    const img = new Image();
+                    img.onload = function() {
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        
+                        // Show signature data
+                        const fullData = 'data:image/png;base64,' + imageB64;
+                        output.style.display = 'block';
+                        signatureData.textContent = fullData.substring(0, 300) + '...';
+                        
+                        status.textContent = '✓ Signature captured successfully!';
+                        status.style.color = '#28a745';
+                    };
+                    img.onerror = function() {
+                        status.textContent = '✗ Error loading signature image';
+                        status.style.color = '#dc3545';
+                    };
+                    img.src = 'data:image/png;base64,' + imageB64;
+                } else {
+                    status.textContent = '✗ No signature data received';
+                    status.style.color = '#ffc107';
+                }
+                
+            } catch (error) {
+                status.textContent = '✗ Error getting signature: ' + error.message;
+                status.style.color = '#dc3545';
+            }
+            
+            captureBtn.disabled = false;
+        }
+
+        // Clear signature
+        clearBtn.onclick = async function() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            output.style.display = 'none';
+            
+            if (isConnected) {
+                try {
+                    await fetch(`${SIGWEB_URL}/ClearTablet`, { method: 'GET' });
+                    await fetch(`${SIGWEB_URL}/Reset`, { method: 'GET' });
+                } catch (error) {
+                    console.error('Error clearing tablet:', error);
+                }
+            }
+            
+            status.textContent = 'Signature cleared';
+            status.style.color = '#6c757d';
+        };
+
+        // Initialize on page load
+        window.onload = async function() {
+            status.textContent = 'Checking SigWeb connection...';
+            status.style.color = '#666';
+            
+            const connected = await checkSigWebConnection();
+            
+            if (connected) {
+                await initSigPad();
+            } else {
+                // Retry connection every 3 seconds
+                setInterval(async () => {
+                    if (!isConnected) {
+                        await checkSigWebConnection();
+                        if (isConnected) {
+                            await initSigPad();
+                        }
+                    }
+                }, 3000);
+            }
+        };
+    </script>
+</body>
+</html>
